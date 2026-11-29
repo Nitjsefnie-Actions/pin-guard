@@ -64,6 +64,9 @@ records with the test times in `.github/test-times.json`. The size records
 [comment share](.github/workflows/comment-share.yml) workflows, each of which
 commits any changed entry itself, or leaves it to the next push's run when
 main has moved past the push it measured; a pull request need not carry them.
+The [pr gate workflow](.github/workflows/pr-gate.yml) carries pr-gate's README
+consumer block with two of its comments shortened, because that file's
+comment-share record caps it below the block's own share.
 
 ## Commit messages
 
