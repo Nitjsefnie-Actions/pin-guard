@@ -16,8 +16,8 @@
     2671
   ],
   ".github/workflows/pr-gate.yml": [
-    357,
-    1025
+    325,
+    962
   ],
   ".github/workflows/scorecard.yml": [
     593,
@@ -28,8 +28,8 @@
     2863
   ],
   ".github/workflows/tests.yml": [
-    10587,
-    18636
+    5113,
+    9137
   ],
   "action.yml": [
     171,
