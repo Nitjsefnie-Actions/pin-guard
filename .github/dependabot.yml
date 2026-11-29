@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: weekly
       day: wednesday
-      time: "04:23"
+      time: "04:30"
       timezone: Etc/UTC
     open-pull-requests-limit: 5
     # Dependabot writes its own commit messages, so the convention in
@@ -34,7 +34,7 @@ updates:
     schedule:
       interval: weekly
       day: wednesday
-      time: "04:23"
+      time: "04:30"
       timezone: Etc/UTC
     open-pull-requests-limit: 5
     # The entry above watches this repository's actions, and the ecosystem it
