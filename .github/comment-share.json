@@ -7,10 +7,6 @@
     3243,
     5228
   ],
-  ".github/workflows/audit.yml": [
-    3501,
-    5507
-  ],
   ".github/workflows/codeql.yml": [
     1770,
     2671
