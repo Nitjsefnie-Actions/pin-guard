@@ -36,6 +36,7 @@
 !.github/workflows/requirements.txt
 !.github/workflows/requirements-pip-audit.txt
 !.github/workflows/release-dispatch.yml
+!.github/workflows/readme-pin.yml
 !.github/scripts/
 .github/scripts/*
 !.github/scripts/*.sh
