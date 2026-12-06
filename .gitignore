@@ -9,6 +9,8 @@
 !.pylintrc
 !setup.cfg
 !pyrightconfig.json
+!pyright-baseline.json
+!requirements-lint.txt
 !.github/
 .github/*
 !.github/PULL_REQUEST_TEMPLATE.md
@@ -33,6 +35,7 @@
 !.github/workflows/size-baseline.yml
 !.github/workflows/tests.yml
 !.github/workflows/test-ratchet-comment.yml
+!.github/workflows/types.yml
 !.github/workflows/requirements.txt
 !.github/workflows/requirements-pip-audit.txt
 !.github/workflows/release-dispatch.yml

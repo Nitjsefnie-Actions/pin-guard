@@ -47,3 +47,16 @@ updates:
     commit-message:
       prefix: ci
       include: scope
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: "04:30"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    # The root requirements-lint.txt and requirements-test.txt that the
+    # entry above does not reach; same prefix, for the same reason.
+    commit-message:
+      prefix: ci
+      include: scope

@@ -68,6 +68,16 @@ The [pr gate workflow](.github/workflows/pr-gate.yml) carries pr-gate's README
 consumer block with two of its comments shortened, because that file's
 comment-share record caps it below the block's own share.
 
+The type gate runs through `Nitjsefnie-Actions/type-ratchet`
+([types workflow](.github/workflows/types.yml)): pyright's error count is
+compared against `pyright-baseline.json` and fails only when it rises. Fix the
+error instead of editing the baseline, and never raise the recorded number to
+admit a new one. To check a working tree as CI does, run the commands in that
+action's README
+[Local use](https://github.com/Nitjsefnie-Actions/type-ratchet#local-use)
+section, fetching `type_ratchet.py` at the commit `.github/workflows/types.yml`
+pins.
+
 ## Commit messages
 
 Every commit message follows Conventional Commits:
