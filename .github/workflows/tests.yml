@@ -9,8 +9,7 @@ name: tests
 # comments for fork pull requests.
 #
 # The static checks' toolchain -- ruff, pylint, pycodestyle, pyright -- comes
-# from .github/workflows/requirements.txt, each block lifted out with awk and
-# hash-pinned (the install step says why).
+# from hash-pinned manifests (the install step says why).
 
 on:
   push:
@@ -159,18 +158,16 @@ jobs:
 
       - name: Install the type and lint toolchain
         id: install_checks
-        # The awk lifts read .github/workflows/requirements.txt, the single
-        # source for the versions and hashes: the ruff block alone, and the
-        # range from the pylint block to EOF, which carries pylint,
-        # pycodestyle and pyright. --only-binary keeps an absent wheel a loud
+        # The awk lift reads the ruff block of .github/workflows/requirements.txt;
+        # requirements-lint.txt carries pylint, pycodestyle and pyright.
+        # --only-binary keeps an absent wheel a loud
         # failure rather than an unpinned source build. No venv: the
         # setup-python interpreter is not externally managed, so pip installs
         # into it directly, where the later steps resolve the tools.
         run: |
           awk '/^ruff==/{f=1} f{print; if ($0 !~ /\\$/) exit}' .github/workflows/requirements.txt > "$RUNNER_TEMP/ruff.txt"
-          awk '/^pylint==/{f=1} f' .github/workflows/requirements.txt > "$RUNNER_TEMP/checks.txt"
           .github/scripts/retry.sh python3 -m pip install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/ruff.txt"
-          .github/scripts/retry.sh python3 -m pip install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/checks.txt"
+          .github/scripts/retry.sh python3 -m pip install --require-hashes --only-binary=:all: -r requirements-lint.txt
 
       - name: Lint the screen
         # py_compile above refuses a file only for a SyntaxError: E9 and
