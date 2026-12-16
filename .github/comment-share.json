@@ -36,8 +36,8 @@
     52475
   ],
   "run.py": [
-    1945,
-    5681
+    1938,
+    5714
   ],
   "scripts/ci/review_submit.py": [
     3916,
@@ -56,7 +56,7 @@
     18251
   ],
   "tests/test_status_comment.py": [
-    2425,
-    12730
+    1918,
+    12498
   ]
 }
