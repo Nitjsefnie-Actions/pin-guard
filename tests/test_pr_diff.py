@@ -120,7 +120,7 @@ class Output(unittest.TestCase):
             with self.subTest(argv=argv, stderr=stderr), mock.patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', stderr.encode())) as run:
                 self.assertRaises(subprocess.CalledProcessError, mod.output, argv)
                 self.assertEqual(run.call_count, runs)
-        with mock.patch.object(mod.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 1, b'', b'HTTP 503'), subprocess.CompletedProcess([], 0, b'ok', b'')]):
+        with mock.patch.object(mod.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 1, b'', b'HTTP 504'), subprocess.CompletedProcess([], 0, b'ok', b'')]):
             self.assertEqual(mod.output(['gh']), 'ok')
 
     def test_the_gh_seam_keeps_stdout_line_ends_and_a_failures_stderr(self):  # output() as check_pin_tests._gh runs gh
