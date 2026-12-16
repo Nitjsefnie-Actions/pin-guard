@@ -183,8 +183,7 @@ def upsert_status(gh, repo, pr, head_sha, candidates, *, bot_login, clean=False,
     nothing and returns `(False, '', False)`. `outcome` names the screen's
     outcome for the hidden block and defaults to what `clean` and `error`
     imply. The truncated boolean is `status_body`'s. A transient failure of
-    the POST is retried only while `find_status` still finds no comment, so
-    it never posts twice.
+    the POST is retried only when a re-read finds no status comment.
     """
     existing = find_status(gh, repo, pr, bot_login)
     if clean and existing is None:
