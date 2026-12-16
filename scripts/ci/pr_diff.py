@@ -10,9 +10,12 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 
 REMOTE = 'https://github.com/{}.git'
 _HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+_STATUS = re.compile(r'\bHTTP (\d{3})\b|returned error: (\d{3})')
+PAUSES = (1, 2, 4)
 _ESCAPES = dict(zip(b'abtnvfr"\\', b'\a\b\t\n\v\f\r"\\'))
 
 
@@ -61,11 +64,29 @@ def _bare(gh):
 
 def output(argv, env=None, stdin=None):
     """argv's stdout, line ends as written: text mode reads a lone \\r as one."""
-    done = subprocess.run(argv, capture_output=True, check=False, env=env, input=stdin)
-    out, err = (text.decode('utf-8', 'replace') for text in (done.stdout, done.stderr))
-    if done.returncode:
-        raise subprocess.CalledProcessError(done.returncode, argv, out, err)
-    return out
+    def once():
+        done = subprocess.run(argv, capture_output=True, check=False, env=env, input=stdin)
+        out, err = (text.decode('utf-8', 'replace') for text in (done.stdout, done.stderr))
+        if done.returncode:
+            raise subprocess.CalledProcessError(done.returncode, argv, out, err)
+        return out
+    return once() if 'POST' in argv else retried(once)
+
+
+def retried(call, landed=lambda: None):
+    """call(), retried on HTTP 429, 5xx or no status, unless landed() finds the write took."""
+    for pause in PAUSES:
+        try:
+            return call()
+        except subprocess.CalledProcessError as exc:
+            codes = [int(gh or git) for gh, git in _STATUS.findall(exc.stderr or '')]
+            if codes and not any(code == 429 or code >= 500 for code in codes):
+                raise
+        time.sleep(pause)
+        found = landed()
+        if found is not None:
+            return found
+    return call()
 
 
 def _path(name):

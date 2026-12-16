@@ -3,7 +3,7 @@ import importlib.util
 import json
 import os
 import subprocess
-import unittest
+import unittest.mock
 
 from test_review_submit import Gh, payload  # pylint: disable=unused-import
 
@@ -256,6 +256,15 @@ class UpsertStatus(unittest.TestCase):
         got = mod.upsert_status(gh, REPO, PR, SHA, [('tests/x.py', 7, 'x == "1"')], bot_login=LOGIN,
                                 error=None)
         self.assertEqual(got, (True, 'https://example.com/c/56', False))
+
+    @unittest.mock.patch('pr_diff.PAUSES', (0, 0, 0))
+    def test_a_transient_post_failure_is_retried_unless_the_comment_landed(self):
+        post, url = (('api', f'repos/{REPO}/issues/{PR}/comments', '--method', 'POST', '--input', '-'), lambda stdin: True), 'https://example.com/c/56'
+        error = subprocess.CalledProcessError(1, ['gh'], stderr='error connecting to api.github.com')
+        for after, retry in (([{**comment(56, mod.STATUS_MARKER), 'html_url': url}], ()), ([], ((*post, json.dumps({'html_url': url})),))):
+            gh = Gh(listing_call([]), (*post, error), listing_call(after), *retry)
+            self.assertEqual(mod.upsert_status(gh, REPO, PR, SHA, [], bot_login=LOGIN, error='boom'), (True, url, False))
+            self.assertEqual(len(gh.calls), 3 + len(retry))
 
     def test_a_failed_screen_creates_its_status_comment(self):
         body, _ = mod.status_body(SHA, [], error='boom')

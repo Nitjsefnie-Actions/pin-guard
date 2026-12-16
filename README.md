@@ -96,7 +96,10 @@ head has candidates. A screen that cannot run fails the job either way, and
 the status comment says so: an unreadable pull request, an unparseable pin
 source or test file, a timeout, or a crash — every outcome other than a
 completed screen counts as could-not-screen. A run that screened nothing
-never reports clean.
+never reports clean. Before any of that, a GitHub call or fetch that fails
+transiently (no answer, HTTP 429 or a 5xx) is tried again after 1, 2 and 4
+seconds; another 4xx fails at once. A review or status comment is posted
+again only when a re-read shows the failed post did not land.
 
 The exit code follows the same rule: 0 reports a completed screen — clean,
 or candidates with `fail-on-candidates` off; 1 reports candidates with it

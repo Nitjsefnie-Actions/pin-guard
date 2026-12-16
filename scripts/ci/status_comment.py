@@ -38,6 +38,8 @@ there too) and the boolean is True.
 import json
 import re
 
+from pr_diff import retried
+
 STATUS_MARKER = '<!-- pin-guard: status -->'
 LIMIT = 65536
 _BLOCK_PREFIX = '<!-- '
@@ -180,15 +182,18 @@ def upsert_status(gh, repo, pr, head_sha, candidates, *, bot_login, clean=False,
     or creates one; a clean head with no earlier status comment posts
     nothing and returns `(False, '', False)`. `outcome` names the screen's
     outcome for the hidden block and defaults to what `clean` and `error`
-    imply. The truncated boolean is `status_body`'s.
+    imply. The truncated boolean is `status_body`'s. A transient failure of
+    the POST is retried only while `find_status` still finds no comment, so
+    it never posts twice.
     """
     existing = find_status(gh, repo, pr, bot_login)
     if clean and existing is None:
         return False, '', False
     body, truncated = status_body(head_sha, candidates, clean=clean, error=error, outcome=outcome)
-    # The nested per-issue update path is the one GitHub 404s.
-    endpoint = (f'repos/{repo}/issues/comments/{existing["id"]}' if existing is not None
-                else f'repos/{repo}/issues/{pr}/comments')
-    out = gh('api', endpoint, '--method', 'PATCH' if existing is not None else 'POST',
-             '--input', '-', stdin=json.dumps({'body': body}, ensure_ascii=True))
+    payload = json.dumps({'body': body}, ensure_ascii=True)
+    if existing is not None:  # the nested per-issue update path is the one GitHub 404s
+        out = gh('api', f'repos/{repo}/issues/comments/{existing["id"]}', '--method', 'PATCH', '--input', '-', stdin=payload)
+    else:
+        out = retried(lambda: gh('api', f'repos/{repo}/issues/{pr}/comments', '--method', 'POST', '--input', '-', stdin=payload),
+                      lambda: (found := find_status(gh, repo, pr, bot_login)) and json.dumps(found))
     return True, json.loads(out)['html_url'], truncated

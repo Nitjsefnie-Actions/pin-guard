@@ -64,6 +64,7 @@ class ReadDiff(unittest.TestCase):
 
     def setUp(self):  # every fetch also runs under ambient config and attributes that would hide the added lines
         self.enterContext(mock.patch.object(mod, 'REMOTE', self.remote))
+        self.enterContext(mock.patch.object(mod, 'PAUSES', (0, 0, 0)))  # a refused fetch is retried
         self.enterContext(mock.patch.dict(os.environ, {'GIT_CONFIG_PARAMETERS': "'diff.noprefix'='true'", 'XDG_CONFIG_HOME': self.root}))
 
     def test_a_refused_diff_is_the_merge_base_to_head_diff_with_the_heads_files(self):
@@ -111,7 +112,17 @@ class DiffRows(unittest.TestCase):
         self.assertEqual({k for _, _, k, _ in mod.diff_rows(text)}, {'!'})
 
 
+@mock.patch.object(mod, 'PAUSES', (0, 0, 0))
 class Output(unittest.TestCase):
+    def test_a_transient_failure_is_retried_but_never_a_post_nor_a_decisive_status(self):
+        for argv, stderr, runs in ((['gh'], 'gh: HTTP 502', 4), (['git'], 'Could not resolve host: github.com', 4), (['git'], 'RPC failed; HTTP 429', 4),
+                                   (['gh', '--method', 'POST'], 'gh: HTTP 502', 1), (['gh'], 'gh: Not Found (HTTP 404)', 1), (['git'], 'returned error: 403', 1)):
+            with self.subTest(argv=argv, stderr=stderr), mock.patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', stderr.encode())) as run:
+                self.assertRaises(subprocess.CalledProcessError, mod.output, argv)
+                self.assertEqual(run.call_count, runs)
+        with mock.patch.object(mod.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 1, b'', b'HTTP 503'), subprocess.CompletedProcess([], 0, b'ok', b'')]):
+            self.assertEqual(mod.output(['gh']), 'ok')
+
     def test_the_gh_seam_keeps_stdout_line_ends_and_a_failures_stderr(self):  # output() as check_pin_tests._gh runs gh
         with tempfile.TemporaryDirectory() as bin_dir:
             pathlib.Path(bin_dir, 'gh').write_text('#!/bin/sh\nprintf "a\\rb\\r\\n"; printf "c\\rd" >&2\n[ "$1" = kill ] && kill -9 $$; exit "$1"\n', encoding='utf-8')

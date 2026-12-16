@@ -404,7 +404,7 @@ class Action(unittest.TestCase):
         self.assertEqual([args for args, _ in gh.calls if '--method' in args], [patch_args])
 
     def test_a_delivery_exception_still_reports_the_screen_outcome_and_exits_1(self):
-        error = subprocess.CalledProcessError(1, ['gh'], stderr='gh: GitHub surface refused the write')
+        error = subprocess.CalledProcessError(1, ['gh'], stderr='gh: GitHub surface refused the write (HTTP 403)')
         gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call([diff_file('tests/on.py', *MIXED_PATCH)]),
                 pr_comments_call(), pr_reviews_call(),
                 review_post(payload(EXPECTED_REVIEW), error),
