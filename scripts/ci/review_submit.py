@@ -32,6 +32,8 @@ import json
 import re
 import subprocess
 
+from pr_diff import retried
+
 MARKER = '<!-- pin-guard: review -->'
 _QUOTED_PREFIX = '<!-- pin-guard: quoted '
 GUIDANCE = ('If this line pins a dependency, delete it, then resolve this thread. '
@@ -165,26 +167,43 @@ def submit_review(gh, repo, pr, head_sha, review_body, inline, bot_login):
     an oversized review with a 422, the comment set is split in half and
     each half retried against a fresh review, recursively — every candidate
     lands in some review, none silently dropped; a 422 on a single comment
-    cannot split and is raised. Each accepted review's `html_url` is
-    returned. `bot_login` names the identity the review posts as; owning
-    the posted review later is `current_bot_comments`' reading, which
-    matches the same login.
+    cannot split and is raised. A transient failure is retried, but only
+    after `_landed` finds no review the failed POST created anyway, so no
+    review posts twice. Each accepted review's `html_url` is returned.
+    `bot_login` names the identity the review posts as; owning the posted
+    review later is `current_bot_comments`' reading, which matches the same
+    login.
     """
-    return _post_reviews(gh, repo, pr, head_sha, review_body, list(inline))
+    return _post_reviews(gh, repo, pr, head_sha, review_body, list(inline), bot_login)
 
 
-def _post_reviews(gh, repo, pr, head_sha, review_body, comments):
+def _landed(gh, repo, pr, head_sha, review_body, comments, bot_login):
+    """The JSON of the action's review at `head_sha` with this body and exactly these comments, or None."""
+    held = {}
+    for item in current_bot_comments(gh, repo, pr, head_sha, bot_login):
+        held.setdefault(item['pull_request_review_id'], []).append((item['path'], item['quoted_text']))
+    wanted = sorted((path, text) for path, _, text in comments)
+    for page in json.loads(gh('api', f'repos/{repo}/pulls/{pr}/reviews', '--paginate', '--slurp')):
+        for item in page:
+            if (_own_author(item, bot_login) and item.get('commit_id') == head_sha and item.get('body') == review_body
+                    and sorted(held.get(item['id'], [])) == wanted):
+                return json.dumps(item)
+    return None
+
+
+def _post_reviews(gh, repo, pr, head_sha, review_body, comments, bot_login):
     endpoint = f'repos/{repo}/pulls/{pr}/reviews'
     payload = json.dumps({'event': 'COMMENT', 'commit_id': head_sha, 'body': review_body,
                           'comments': [{'path': path, 'line': line, 'side': 'RIGHT',
                                         'body': render_candidate(text)}
                                        for path, line, text in comments]}, ensure_ascii=True)
     try:
-        out = gh('api', endpoint, '--method', 'POST', '--input', '-', stdin=payload)
+        out = retried(lambda: gh('api', endpoint, '--method', 'POST', '--input', '-', stdin=payload),
+                      lambda: _landed(gh, repo, pr, head_sha, review_body, comments, bot_login))
     except subprocess.CalledProcessError as error:
         if '422' not in (error.stderr or '') or len(comments) <= 1:
             raise
         mid = len(comments) // 2
-        return (_post_reviews(gh, repo, pr, head_sha, review_body, comments[:mid])
-                + _post_reviews(gh, repo, pr, head_sha, review_body, comments[mid:]))
+        return (_post_reviews(gh, repo, pr, head_sha, review_body, comments[:mid], bot_login)
+                + _post_reviews(gh, repo, pr, head_sha, review_body, comments[mid:], bot_login))
     return [json.loads(out)['html_url']]

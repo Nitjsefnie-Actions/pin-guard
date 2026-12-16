@@ -3,7 +3,7 @@ import importlib.util
 import json
 import os
 import subprocess
-import unittest
+import unittest.mock
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location('review_submit', os.path.join(KIT, 'scripts', 'ci', 'review_submit.py'))
@@ -306,6 +306,17 @@ class SubmitReview(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             mod.submit_review(gh, REPO, PR, SHA, BODY, [('tests/x.py', 7, 'x == "1"')], LOGIN)
         self.assertEqual(len(gh.calls), 1)
+
+    @unittest.mock.patch('pr_diff.PAUSES', (0, 0, 0))
+    def test_a_transient_post_failure_is_retried_unless_the_review_landed(self):
+        row, error = ('tests/x.py', 7, 'x == "1"'), subprocess.CalledProcessError(1, ['gh'], stderr='gh: HTTP 502')
+        posted = {**review(10, BODY), 'commit_id': SHA, 'html_url': 'https://example.com/r/5'}
+        for held, retry, url in ((True, (), 'https://example.com/r/5'),  # else the same body at this head lacks the comment
+                                 (False, (self.review_call([row], json.dumps({'html_url': 'https://example.com/r/6'})),), 'https://example.com/r/6')):
+            gh = Gh(self.review_call([row], error), comments_call([comment(1, 10, *row[:2], mod.render_candidate(row[2]))] * held),
+                    reviews_call([posted]), reviews_call([posted]), *retry)
+            self.assertEqual(mod.submit_review(gh, REPO, PR, SHA, BODY, [row], LOGIN), [url])
+            self.assertEqual(len(gh.calls), 4 + len(retry))
 
 
 if __name__ == '__main__':

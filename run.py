@@ -22,34 +22,27 @@ GitHub-surface failure — never the bare presence of candidates.
 """
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'scripts' / 'ci'))
 
-from pr_diff import diff_rows
+from pr_diff import diff_rows, output
 from review_submit import MARKER, current_bot_comments, plan_comments, submit_review
 from screen_run import ScreenOutcome, run_screen
 from status_comment import inert, upsert_status
 
 
 def gh(*args, stdin=None):
-    """The GitHub seam: one `gh` invocation; a write's JSON payload rides on stdin."""
-    argv = ['gh', *args]
-    result = subprocess.run(argv, input=stdin, text=True, capture_output=True)
-    if result.returncode:
-        raise subprocess.CalledProcessError(result.returncode, argv,
-                                            output=result.stdout, stderr=result.stderr)
-    return result.stdout
+    """The GitHub seam: `gh`, a write's payload on stdin."""
+    return output(['gh', *args], stdin=None if stdin is None else stdin.encode())
 
 
 def diffable_lines(repo, pr):
     """The `(path, added line)` pairs an inline comment can anchor on.
 
-    Reads `repos/{repo}/pulls/{pr}/files?per_page=100` with `--paginate
-    --slurp` (one array of page arrays, flattened here) and counts each
-    patch's added lines; a file without a patch (binary, too large) yields none.
+    Reads the PR's files, every page, and counts each patch's added lines;
+    a file without a patch (binary, too large) yields none.
     """
     pages = json.loads(gh('api', f'repos/{repo}/pulls/{pr}/files?per_page=100', '--paginate', '--slurp'))
     diffable = set()
