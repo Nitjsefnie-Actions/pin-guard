@@ -5,6 +5,8 @@ import os
 import subprocess
 import unittest
 
+from test_review_submit import Gh, payload  # pylint: disable=unused-import
+
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location('status_comment', os.path.join(KIT, 'scripts', 'ci', 'status_comment.py'))
 assert spec and spec.loader
@@ -14,52 +16,6 @@ spec.loader.exec_module(mod)
 REPO, PR = 'o/r', 9
 SHA = 'a' * 40
 LOGIN = 'token-owner'
-
-
-class Gh:
-    """A gh double: serves exactly the modeled calls, refuses every other.
-
-    Each model is (args, payload, result): args must equal the call's argv
-    exactly, payload is a predicate the call's stdin payload must satisfy
-    (`None` models a read with no payload), and result is the stdout string
-    or an exception to raise. A call matching no unconsumed model raises
-    AssertionError, so an unmodeled endpoint, method or payload cannot pass
-    silently — in particular a clean head with no earlier status comment
-    has no modeled write at all, so any write attempt refuses the run.
-    """
-
-    def __init__(self, *models):
-        self.models = [[tuple(args), payload_check, result, False] for args, payload_check, result in models]
-        self.calls = []
-
-    def __call__(self, *args, stdin=None):
-        reasons = []
-        for model in self.models:
-            if model[3] or args != model[0]:
-                continue
-            try:
-                if model[1] is None and stdin is not None:
-                    raise AssertionError(f'a read must carry no payload, got {stdin[:80]!r}')
-                if callable(model[1]):
-                    model[1](stdin)
-                model[3] = True
-                self.calls.append((args, stdin))
-                if isinstance(model[2], Exception):
-                    raise model[2]
-                return model[2]
-            except AssertionError as error:
-                reasons.append(f'{args[:2]}: {error}')
-        raise AssertionError('unmodeled gh call %r stdin=%r\n  %s'
-                             % (args, str(stdin)[:120], '\n  '.join(reasons) or 'no model named this argv'))
-
-
-def payload(check):
-    """A predicate asserting the call's payload parses to exactly `check`."""
-    def predicate(stdin):
-        assert stdin is not None, 'the write must carry its JSON payload on stdin'
-        assert json.loads(stdin) == check, json.dumps(json.loads(stdin), indent=1)[:400]
-        return True
-    return predicate
 
 
 def comment(cid, body, login=LOGIN, user_type='Bot'):
