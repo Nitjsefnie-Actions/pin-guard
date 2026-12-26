@@ -55,8 +55,8 @@ updates:
       time: "04:30"
       timezone: Etc/UTC
     open-pull-requests-limit: 5
-    # Both use ci(deps) for development tools. The action needs
-    # neither the CI linters nor the local pytest runner.
+    # requirements-lint.txt and requirements-test.txt pin development
+    # tools, so their updates use ci(deps).
     commit-message:
       prefix: ci
       include: scope
