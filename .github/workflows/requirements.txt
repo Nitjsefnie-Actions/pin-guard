@@ -12,7 +12,7 @@
 # closure; ruff ships none, so its block installs alone. Every block lists
 # every artifact its closure ships, so it resolves on whichever platform
 # lifts it.
-# PyYAML 6.0.4 ships cp315 wheels for both runner platforms, so the
+# The pinned PyYAML release ships cp315 wheels for both platforms, so the
 # binary-only installs below match a wheel there; the block carries the
 # sdist only because it lists every artifact the release ships.
 #
@@ -34,10 +34,9 @@
 # hash-checking mode still resolves dependencies and refuses any it cannot
 # pin, so a dep the file omits fails the install loudly -- the sha256sum
 # output above lists every artifact in the closure.
-# Every consumer re-runs when the file changes: actionlint.yml's push
-# trigger is paths-ignore of four documentation files, which a change
-# here never matches, and tests.yml's push and pull_request triggers
-# are unfiltered.
+# Both actionlint.yml and tests.yml run on pushes to main and on pull
+# requests. Neither workflow filters by path, so a change to this file
+# alone triggers both checks.
 
 zizmor==1.33.1 \
     --hash=sha256:05d49c0ba1ba20531b1abe24d839dac3a6d5600d81944547015195d7cfccf336 \
