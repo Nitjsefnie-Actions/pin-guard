@@ -80,7 +80,7 @@ pins.
 
 ## CI conventions
 
-The locks under `.github/workflows/` and `requirements-lint.txt` supply
+The manifests under `.github/workflows/` and `requirements-lint.txt` supply
 CI tools. `requirements-test.txt` supplies pytest for local runs, and in
 CI only the audit reads it. None of them is a dependency of the action
 itself, so both pip entries in `.github/dependabot.yml` use `ci(deps)`.
@@ -89,20 +89,23 @@ The shellcheck job in `tests.yml` already runs the secret scan on pull
 requests and pushes to main. The separate `secrets.yml` runs on a
 schedule to cover skipped commits without duplicating the merge check.
 
-The audit covers both the root requirements and the tool locks under
-`.github/workflows/`, where the pip-audit lock lives. It retries the whole
-install so a transient failure outside pip's own retry list, such as an
-HTTP 504, gets another attempt.
+The audit covers the requirements files at the root and under
+`.github/workflows/`, including `requirements-pip-audit.txt`. It retries
+the whole install so a transient failure outside pip's own retry list,
+such as an HTTP 504, gets another attempt.
 
 The actionlint job calls `download.sh` to keep curl's timeouts, retry
 limits and empty-file check in one place. It checks the tarball's SHA-256
 before extraction. Using `retry.sh` for pip gives the actionlint and test
 jobs the same backoff on a failed install.
 
-One hash-locked install from `.github/workflows/requirements.txt` supplies
-zizmor and the PyYAML used to wrap the composite steps for actionlint.
-Keeping the workflow tools together also lets `tests.yml` extract just
-the Ruff block with its hashes from the same lock.
+`.github/workflows/requirements.txt` groups zizmor, PyYAML and Ruff so
+Dependabot can update their pins and hashes in one file. If a hash needs
+a manual update, the header gives one command to download all three
+tools for the current platform.
+`actionlint.yml` installs the whole file and uses PyYAML to wrap the
+composite steps for actionlint. The test matrix needs only Ruff from
+that file, so `tests.yml` extracts its pin and hashes.
 
 Zizmor runs once, without a retry loop, because it already
 retries a GitHub REST API request up to three times on a 5xx, 408 or 429
