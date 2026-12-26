@@ -78,6 +78,27 @@ action's README
 section, fetching `type_ratchet.py` at the commit `.github/workflows/types.yml`
 pins.
 
+## CI conventions
+
+The root pip manifests and the locks under `.github/workflows/` supply
+only CI tools, so both Dependabot entries use `ci(deps)`.
+
+The shellcheck job in `tests.yml` already runs the secret scan on pull
+requests and pushes to main. The separate `secrets.yml` runs on a
+schedule to cover skipped commits without duplicating the merge check.
+
+The audit covers both the root requirements and the tool locks under
+`.github/workflows/`, where the pip-audit lock lives. It retries the whole
+install so a transient failure outside pip's own retry list, such as an
+HTTP 504, gets another attempt.
+
+The actionlint job uses the shared download and retry scripts for the
+tarball and the hash-locked tools. It checks the tarball's SHA-256 before
+extraction. Zizmor runs once so a finding fails the job immediately.
+
+The coverage report keeps the `ubuntu-latest` cell because that key
+selects the recorded timings in `.github/test-times.json`.
+
 ## Commit messages
 
 Every commit message follows Conventional Commits:
