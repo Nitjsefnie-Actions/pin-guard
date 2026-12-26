@@ -80,8 +80,10 @@ pins.
 
 ## CI conventions
 
-The root pip manifests and the locks under `.github/workflows/` supply
-only CI tools, so both Dependabot entries use `ci(deps)`.
+The locks under `.github/workflows/` and `requirements-lint.txt` supply
+CI tools. `requirements-test.txt` supplies pytest for local runs, and in
+CI only the audit reads it. None of them is a dependency of the action
+itself, so both pip entries in `.github/dependabot.yml` use `ci(deps)`.
 
 The shellcheck job in `tests.yml` already runs the secret scan on pull
 requests and pushes to main. The separate `secrets.yml` runs on a
@@ -94,7 +96,10 @@ HTTP 504, gets another attempt.
 
 The actionlint job uses the shared download and retry scripts for the
 tarball and the hash-locked tools. It checks the tarball's SHA-256 before
-extraction. Zizmor runs once so a finding fails the job immediately.
+extraction. Zizmor runs once, without a retry loop, because it already
+retries a GitHub REST API request up to three times on a 5xx, 408 or 429
+response. Any other audit error, such as a failed connection, fails the
+job, which is then re-run by hand.
 
 The coverage report keeps the `ubuntu-latest` cell because that key
 selects the recorded timings in `.github/test-times.json`.
