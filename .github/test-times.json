@@ -32,7 +32,8 @@
       "tests/test_check_pin_tests.py": [
         3.29,
         4.81,
-        2.22
+        2.22,
+        2.17
       ],
       "tests/test_gitlab_ci.py": [
         0.05
