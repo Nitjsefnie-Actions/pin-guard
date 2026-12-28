@@ -57,6 +57,7 @@ tests/*
 !tests/test_action.py
 !tests/test_gitlab_ci.py
 !tests/test_pr_diff.py
+!tests/test_rust.py
 !scripts/
 scripts/*
 !scripts/ci/
@@ -68,5 +69,6 @@ scripts/ci/*
 !scripts/ci/pin_sources.py
 !scripts/ci/pr_diff.py
 !scripts/ci/py_tails.py
+!scripts/ci/rust_text.py
 !pytest.ini
 !requirements-test.txt

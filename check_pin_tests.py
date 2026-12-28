@@ -14,11 +14,12 @@ them stay. This is a screen, not a verdict: it lists candidates; a reader
 judges each one against the rule.
 
 A test file is anything under a `tests`/`test`/`__tests__` directory or named
-`test_*`, `*_test.*`, `*.test.*` or `*.spec.*`; a binary one's every head line counts as added. Its added lines are grouped into
+`test_*`, `*_test.*`, `*.test.*`, `*.spec.*`, `tests.rs` or `*_tests.rs`, and in another `.rs` file the
+inline modules under a `#[cfg(...)]` that needs `test`; a binary one's every head line counts as added. Its added lines are grouped into
 statements (an assertion or assignment's open brackets outside strings join
 the lines that follow, up to ten lines, extended through standalone string
 literals). A test file is screened against a pin source only when it reads that source: its text
-calls a reader (`open(`, `read_text(`, `readFileSync(`, `glob(` ...) and names
+calls a reader (`open(`, `read_text(`, `readFileSync(`, `fs::read(`, `include_str!` ...) and names
 the source (or a file GitLab CI includes). That one predicate serves every source. A test file whose code
 loads this screen itself (`import check_pin_tests`, `from check_pin_tests
 import ...`, or `spec_from_file_location('check_pin_tests', <a path whose last
@@ -86,28 +87,11 @@ names that source in a `/` join or a path or reader call (`open`, `Path`,
   - its file reads the workflows and it holds a SHA a workflow pins or asserts
     on a version reference (`@v1`, `# v1.0.0`); or
   - it holds, inside a quoted string, a literal pinned in a source its file
-    reads (a comment line or bare prose holds none):
-      .github/workflows/*.yml|yaml: the version of an inline `pip install x==y`
-        or `npm i|install|add x@y` on a run line;
-      Dockerfile, *.Dockerfile, Containerfile: each FROM image's `name:tag` (a
-        tag carrying a digit), the tag alone when it carries a dotted version,
-        and its sha256 digest; FROM flags are skipped, ARG defaults (`${X}`,
-        `$X`, `${X:-d}`) are substituted, and stage aliases and scratch pin
-        nothing;
-      requirements*.txt: the version of each `==` or `===` pin;
-      package.json: the exact versions in dependencies, devDependencies,
-        peerDependencies, optionalDependencies and engines, and packageManager's;
-      .tool-versions, .python-version, .nvmrc: each version they name;
-      .gitlab-ci.yml|yaml at the root and each file its local `include:`
-        pulls in (GitLab's `*`, `**`, `**/`; over 3 are named): each
-        `image:`/`services:` reference by the FROM rules and the workflow
-        installer versions. A line reader: it misses a `$` variable in a
-        reference or include, an alias, a block-scalar or multi-line flow
-        value, a `<<:` merge, a flow value with an apostrophe or escaped
-        quote, and a flow `trigger:`.
+    reads (a comment line or bare prose holds none; README.md lists
+    the sources and what each pins).
     A literal is matched whole (1.2.3 is not held by 11.2.3, 1.2.34 or 1.2.3.4;
     a `v` before it is allowed). Pins are read from those files at the PR head
-    and from the diff itself (a package.json hunk only when it parses whole; a GitLab
+    and from the diff itself (a package.json or TOML hunk only when it parses whole; a GitLab
     CI include only at the head).
 
 It misses every pin it cannot read as a literal from a source it reads: a value
@@ -132,26 +116,20 @@ screen cannot see.
 """
 import argparse
 import ast
+import functools
 import os
 import re
 import subprocess
 import sys
-import warnings
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scripts', 'ci'))
 
-from pin_sources import _ACTION_PIN, CannotScreen, dockerfile_pins, gitlab_ci, head_sources, manifest_pins, source_kind  # pylint: disable=unused-import
+from pin_sources import (  # pylint: disable=unused-import
+    _ACTION_PIN, _SOURCES, _parse, _path_parts, CannotScreen, couples, dockerfile_pins, gitlab_ci, head_sources, manifest_pins, source_kind)
 from pr_diff import diff_rows, output, read_diff
 from py_tails import first_tree
-
-
-def _parse(text):
-    """ast.parse of a scanned repo's code, without its SyntaxWarnings ("\\$" in a
-    non-raw string) burying the verdict on stderr."""
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', SyntaxWarning)
-        return ast.parse(text)
+from rust_text import blank_strings, cfg_test_lines, is_rust, quoted
 
 
 _SHA = re.compile(r'\b([0-9a-f]{40})\b')
@@ -162,29 +140,18 @@ _VERSION_REF = re.compile(r'@v\d|#\s*v\d+(?:\.\d+)*\b|@[0-9a-f]{40}\b')
 _ASSERTION = re.compile(r'\bassert|\bexpect\s*\(|\.to(?:Be|Equal|Match|Contain|HaveProperty)\b|\bshould\b'
                         r'|\bgrep\s+-[a-zA-Z]*q')
 _ABSENCE = re.compile(r'\.not\.|\bnot in\b|assertNotIn|\bis None\b|assertIsNone|assertFalse|\bnot any\(|'
-                      r'\ball\(\s*not\b|toHaveLength\(0\)|==\s*\[\]|==\s*\{\}')
+                      r'\ball\(\s*not\b|toHaveLength\(0\)|==\s*\[\]|==\s*\{\}|'
+                      r'\bassert_ne!|\bassert!\s*\(\s*!|\.is_none\(\)')
 _SUBSCRIPT = re.compile(r'''\[\s*["'][^"'\]]*["']\s*\]|\.get\(\s*["'][^"']*["']|\$\{[^}]*\}''')
 _CALL = re.compile(r'(?<![\w.])(?![\w.]*(?:assert|expect)\w*\()(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\([^()]*\)')
 _LITERAL = re.compile(r'''["'`][^"'`]+["'`]|\b(?:True|False|true|false|None|null)\b|(?<![\w.])\d+(?![\w.])''')
 _OTHER_STEP = re.compile(r"""\.env\b|\[\s*["']env["']\s*\]|\bdeclared\b|\binputs\b|issubset|<=""")
 _SPAN_MAX = 10
-_READS = re.compile(r'\b(?:readFileSync|readFile|read_text|read_bytes|open|glob|readdirSync|readdir|listdir|iterdir|'
-                    r'safe_load|load_workflow\w*)\s*\(')
-_SOURCES = {  # what a test file names when it reads each pin source
-    'workflow': re.compile(r'\.github/workflows|workflows/'),
-    'dockerfile': re.compile(r'Dockerfile|Containerfile'),
-    'pin-shape': re.compile(r'\.github/(?:workflows|actions)|workflows/|action\.ya?ml|Dockerfile|Containerfile|(?:docker-)?compose[\w.-]*\.ya?ml'),
-    'requirements': re.compile(r'requirements[\w.-]*\.txt'),
-    'package.json': re.compile(r'package\.json'),
-    '.tool-versions': re.compile(r'\.tool-versions'),
-    '.python-version': re.compile(r'\.python-version'),
-    '.nvmrc': re.compile(r'\.nvmrc'),
-    'gitlab-ci': re.compile(r'\.gitlab-ci\.ya?ml'),
-}
 _STRING = re.compile(r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`''')
 _COMMENT = re.compile(r'\s*(?:#|//|/\*|\*)')
 _TEST_DIR = re.compile(r'(^|/)(tests?|__tests__)/')
-_TEST_NAME = re.compile(r'(^|/)(test_[^/]*|[^/]*_test\.[^/]*|[^/]*\.(test|spec)\.[^/]*)$')
+_TEST_NAME = re.compile(r'(^|/)(test_[^/]*|[^/]*_test\.[^/]*|[^/]*\.(test|spec)\.[^/]*|(?:[^/]*_)?tests?\.rs)$')
+_HEX_PIN = re.compile(r'\[(?:0-9a-f|a-f0-9)\]\{40\}|sha256:\[(?:0-9a-f|a-f0-9)\]\{64\}')
 
 
 def is_test_file(path):
@@ -325,13 +292,15 @@ def _pin_pattern(node, bindings):
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'compile' and node.args:
         return _pin_pattern(node.args[0], bindings)
     return (isinstance(node, ast.Constant) and isinstance(node.value, str)
-            and bool(re.search(r'\[(?:0-9a-f|a-f0-9)\]\{40\}|sha256:\[(?:0-9a-f|a-f0-9)\]\{64\}', node.value)))
+            and bool(_HEX_PIN.search(node.value)))
 
 
 def _pin_shape(text, bindings):
     try:
         statement = _parse(text).body[0]
     except (SyntaxError, IndexError):
+        if re.match(r'(?:debug_)?assert!\s*\((?!\s*!)', text) and 'Regex::new(' in text:
+            return bool(_HEX_PIN.search(text))
         # `.not.toMatch(...)` asserts the shape is absent, which pins nothing.
         return bool(re.match(r'expect\s*\(', text) and re.search(r'(?<!\.not)\.toMatch\(\s*/(?:\\.|[^/\\\n])*?(?:\[(?:0-9a-f|a-f0-9)\]\{40\}'
                                                                  r'|sha256:\[(?:0-9a-f|a-f0-9)\]\{64\})', text))
@@ -878,31 +847,35 @@ def _statements(rows):
     """Group added statements up to _SPAN_MAX lines; emit None text at scope/hunk boundaries."""
     out, current, depth = [], None, 0
     for path, line, kind, text in rows:
-        if kind != '+' or not is_test_file(path):
+        if kind != '+' or not (is_test_file(path) or is_rust(path)):
             if current:
                 out.append(current)
             if is_test_file(path) and (kind == '@' or kind == ' ' and re.match(r'\s*(?:async\s+)?def\b|\s*class\b', text)):
                 out.append([path, line, None])
             current, depth = None, 0
             continue
-        starts_assertion = re.match(r'\s*(?:assert\s|self\.assert\w*\(|expect\s*\()', text)
+        starts_assertion = re.match(r'\s*(?:assert\s|self\.assert\w*\(|expect\s*\(|(?:debug_)?assert\w*!)', text)
         span_path, span_texts = None, []
         if current is not None:
             span_path, _, span_texts = current
         if (span_path == path and depth > 0
                 and (len(span_texts) < _SPAN_MAX
-                     or re.fullmatch(r'\s*(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')\s*\)?\s*', text))
+                     or not is_rust(path) and re.fullmatch(r'\s*(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')\s*\)?\s*', text))
                 and not starts_assertion):
             span_texts.append(text.strip())
         else:
             if current is not None:
                 out.append(current)
-            current, depth = [path, line, [text.strip()]], 0
+            span_texts = [text.strip()]
+            current, depth = [path, line, span_texts], 0
             if not (_ASSERTION.search(text) or re.match(r'\s*\w+\s*=', text)):
                 out.append(current)
                 current = None
                 continue
-        code = _STRING.sub('STRING', text)
+        if is_rust(path):  # its strings span lines: count the statement whole
+            code, depth = blank_strings(' '.join(span_texts)), 0
+        else:
+            code = _STRING.sub('STRING', text)
         depth += code.count('(') + code.count('[') + code.count('{') \
             - code.count(')') - code.count(']') - code.count('}')
         if depth <= 0:
@@ -930,8 +903,12 @@ def _without_message(text):
         call.args = call.args[:count]
         call.keywords = [arg for arg in call.keywords if arg.arg != 'msg']
         return ast.unparse(call)
-    code = _STRING.sub(lambda m: ' ' * len(m.group(0)), text)
-    start = re.search(r'\bexpect\s*\(', code)
+    code = blank_strings(text)
+    start = re.search(r'\b(?:debug_)?assert(_eq|_ne)?!\s*[(\[{]', code)
+    operands = 2 if start and start[1] else 1
+    if not start:
+        code = _STRING.sub(lambda m: ' ' * len(m.group(0)), text)
+        start = re.search(r'\bexpect\s*\(', code)
     if not start:
         return text
     depth, comma = 1, None
@@ -943,7 +920,8 @@ def _without_message(text):
             if depth == 0:
                 return text if comma is None else text[:comma] + text[i:]
         elif code[i] == ',' and depth == 1 and comma is None:
-            comma = i
+            operands -= 1
+            comma = None if operands else i
     return text
 
 
@@ -995,88 +973,16 @@ def _bind(text, bindings):
                 bindings['step-fields', target.id] = frozenset(fields)
 
 
-def _path_parts(node, bindings=None):
-    if bindings is not None and isinstance(node, ast.Name):
-        return bindings.get(node.id, [])
-    if (bindings is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id == 'Path' and len(node.args) == 1):
-        return _path_parts(node.args[0], bindings)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return _path_parts(node.left, bindings) + _path_parts(node.right, bindings)
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return [node.value]
-    return []
-
-
-def _callee(call):
-    return call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) else None
-
-
-def _file_name(node):
-    """The last component of a path expression: a literal, a `/` join, os.path.join(...) or Path(...)."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value.replace('\\', '/').rsplit('/', 1)[-1]
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return _file_name(node.right)
-    if isinstance(node, ast.Call) and node.args and (_callee(node) == 'join' or _callee(node) in ('Path', 'str')
-                                                     and len(node.args) == 1):
-        return _file_name(node.args[-1])
-    return None
-
-
-def _loads_screen(tree):
-    """Whether a module's code (not its comments or strings) loads this screen itself."""
-    return any(isinstance(p, ast.Import) and any(a.name == 'check_pin_tests' for a in p.names)
-               or isinstance(p, ast.ImportFrom) and not p.level and p.module == 'check_pin_tests'
-               or isinstance(p, ast.Call) and _callee(p) == 'spec_from_file_location' and len(p.args) >= 2
-               and isinstance(p.args[0], ast.Constant) and p.args[0].value == 'check_pin_tests'
-               and _file_name(p.args[1]) == 'check_pin_tests.py'
-               for p in ast.walk(tree))
-
-
-_PATH_CALLS = ('open', 'Path', 'join', 'glob', 'iglob', 'rglob', 'listdir', 'readFileSync', 'readFile',
-               'readdirSync', 'readdir')
-
-
-def _names_source_in_code(tree, kind):
-    """Whether code outside string literals names the pin source in a `/` join or a path/reader call."""
-    for p in ast.walk(tree):
-        if isinstance(p, ast.BinOp) and isinstance(p.op, ast.Div):
-            path = '/'.join(_path_parts(p))
-        elif isinstance(p, ast.Call) and _callee(p) in _PATH_CALLS:
-            path = '/'.join(a.value for a in p.args if isinstance(a, ast.Constant) and isinstance(a.value, str))
-        else:
-            continue
-        if _SOURCES[kind].search(path):
-            return True
-    return False
-
-
-def couples(text, kind, included=()):
-    """Whether a test file's text reads the pin source `kind`: the one coupling predicate."""
-    if not _READS.search(text):
-        return False
-    tree = None
-    named = _SOURCES[kind].search(text) or any(re.search(rf'(?<![\w.-]){re.escape(p)}(?![\w.-])', text) for p in included)
-    if 'check_pin_tests' in text or not named and kind in ('workflow', 'pin-shape'):
-        try:
-            tree = _parse(text)
-        except SyntaxError:
-            pass
-    # The screen's own suite: its fixture text is input to the screen, not a reading of the repository.
-    if tree is not None and _loads_screen(tree) and not _names_source_in_code(tree, kind):
-        return False
-    if named:
-        return True
-    if tree is None or kind not in ('workflow', 'pin-shape'):
-        return False
-    return any(isinstance(p, ast.BinOp) and '/'.join(_path_parts(p)) == '.github/workflows'
-               for p in ast.walk(tree))
-
-
 def _quoted(text):
     """The quoted strings a statement holds: a comment line or bare prose holds none."""
     return [] if _COMMENT.match(text) else [m.group(0) for m in _STRING.finditer(text)]
+
+
+def _may_pin(text, matchers):
+    """Whether a Rust statement could be listed at all: only then is its source file read."""
+    return bool(_SHA.search(text) or _VERSION_REF.search(text) or _HEX_PIN.search(text)
+                or _ASSERTION.search(text) and _KEY.search(text)
+                or any(m.search(q) for q in quoted(text) for m in matchers.values()))
 
 
 def _matcher(literals):
@@ -1085,7 +991,7 @@ def _matcher(literals):
     return re.compile(r'(?<![\w.])v?(?:' + alternatives + r')(?!\w|\.\d)')
 
 
-def findings(diff_text, pinned=(), reads_workflows=None, literals=None, reads_source=None):
+def findings(diff_text, pinned=(), reads_workflows=None, literals=None, reads_source=None, test_lines=lambda path: ()):
     """Candidate (path, line, text) statements a diff adds to tests that pin a dependency.
 
     pinned: SHAs the workflows pin. literals: {source kind: pinned literals}
@@ -1094,7 +1000,8 @@ def findings(diff_text, pinned=(), reads_workflows=None, literals=None, reads_so
     file reads the pin source; without it, reads_workflows(path) answers for
     the workflows and the file's lines in the diff answer the rest. A pin
     counts only in a file that reads its source, so fixture data in a parser's
-    tests is not flagged. These are candidates for a reader."""
+    tests is not flagged. test_lines(path) gives a Rust source file's test
+    lines, the only ones of it listed. These are candidates for a reader."""
     rows = list(diff_rows(diff_text))
     pins = set(pinned)
     held = {kind: set(values) for kind, values in (literals or {}).items()}
@@ -1135,6 +1042,8 @@ def findings(diff_text, pinned=(), reads_workflows=None, literals=None, reads_so
         if text is None:
             bindings.clear()
             continue
+        if not is_test_file(path) and not _may_pin(text, matchers):
+            continue
         for name, kind in module_bindings.get(path, {}).items():
             if kind == 'derived':
                 bindings.setdefault(name, kind)
@@ -1148,8 +1057,10 @@ def findings(diff_text, pinned=(), reads_workflows=None, literals=None, reads_so
             _asserts_on_step(subject, bindings) or any(sha in pins for sha in _SHA.findall(subject)))
         if (path, line) in invariants:
             on_step = False
-        if on_step or coupled[path, 'pin-shape'] and _pin_shape(subject, pattern_bindings) or any(coupled[path, kind] and any(m.search(q) for q in _quoted(text))
-                                                                                                  for kind, m in matchers.items()):
+        strings = quoted(text) if is_rust(path) else _quoted(text)
+        if ((on_step or coupled[path, 'pin-shape'] and _pin_shape(subject, pattern_bindings)
+             or any(coupled[path, kind] and any(m.search(q) for q in strings) for kind, m in matchers.items()))
+                and (is_test_file(path) or line in test_lines(path))):
             out.append((path, line, text))
     return out
 
@@ -1188,7 +1099,7 @@ def _screen(args):
         print(f'check_pin_tests: cannot read {args.repo} PR {args.pr}: {detail.strip()}', file=sys.stderr)
         return 2
 
-    def reads_source(path, kind):
+    def read(path):
         if path not in cache:
             try:
                 cache[path] = _gh('api', f'repos/{args.repo}/contents/{quote(path)}?ref={head}', '-H',
@@ -1196,19 +1107,26 @@ def _screen(args):
             except subprocess.CalledProcessError as exc:
                 cache[path] = None
                 _cannot_screen(unscreened, path, (exc.stderr or str(exc)).strip())
-        return cache[path] is not None and couples(cache[path], kind, included if kind == 'gitlab-ci' else ())
+        return cache[path]
+
+    def reads_source(path, kind):
+        text = read(path)
+        return text is not None and couples(text, kind, included if kind == 'gitlab-ci' else ())
+
+    @functools.cache
+    def test_lines(path):
+        return cfg_test_lines(read(path) or '')
 
     rows = list(diff_rows(diff_text))
     binary = {p for p, _, k, _ in rows if k == '!'}
     context = []
-    for path in dict.fromkeys(p for p, _, k, _ in rows if k in '+!' and is_test_file(p)):
-        reads_source(path, 'workflow')
-        if cache[path] is not None:
+    for path in dict.fromkeys(p for p, _, k, _ in rows if k in '+!' and is_test_file(p) or k == '!' and is_rust(p)):
+        if read(path) is not None:
             lines, mark = cache[path].removesuffix('\n').split('\n'), '+' if path in binary else ' '
             name = ''.join(f'\\{ord(c):03o}' if c < ' ' or c in '"\\' else c for c in f'b/{path}')
             context.append(f'+++ "{name}"\n@@ -1,{len(lines)} +1,{len(lines)} @@\n'
                            + ''.join(f'{mark}{line}\n' for line in lines))
-    found = findings(''.join(context) + diff_text, pins, None, held, reads_source)
+    found = findings(''.join(context) + diff_text, pins, None, held, reads_source, test_lines)
     for path, line, text in found:
         print(f'{path}:{line}: {text}'.translate(_ONE_LINE))
     blind = 'misses every pin it cannot read as a literal from a source it reads (see --help)'
