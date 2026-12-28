@@ -33,7 +33,8 @@
         3.29,
         4.81,
         2.22,
-        2.17
+        2.17,
+        4.29
       ],
       "tests/test_gitlab_ci.py": [
         0.05
@@ -43,6 +44,9 @@
       ],
       "tests/test_review_submit.py": [
         0.01
+      ],
+      "tests/test_rust.py": [
+        0.06
       ],
       "tests/test_screen_run.py": [
         0.0
