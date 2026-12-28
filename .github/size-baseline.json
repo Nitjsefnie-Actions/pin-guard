@@ -4,7 +4,7 @@
   },
   "schema_version": 1,
   "baseline": {
-    "check_pin_tests.py": 1237,
+    "check_pin_tests.py": 1155,
     "tests/test_check_pin_tests.py": 2156
   }
 }
