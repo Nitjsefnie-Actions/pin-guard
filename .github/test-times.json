@@ -18,6 +18,9 @@
       "tests/test_review_submit.py": [
         0.01
       ],
+      "tests/test_rust.py": [
+        0.03
+      ],
       "tests/test_screen_run.py": [
         0.01
       ],
