@@ -71,6 +71,31 @@ pull-request code, and the inline `# zizmor: ignore[dangerous-triggers]`
 comment records that judgment beside the trigger, so a repository copying
 the block keeps a green zizmor gate on the upgrade.
 
+## What it screens
+
+A test file is one under a `tests`, `test` or `__tests__` directory or named
+like a test (`test_*`, `*_test.*`, `*.test.*`, `*.spec.*`, `tests.rs`,
+`*_tests.rs`). In any other Rust source file, the inline modules under a
+`#[cfg(...)]` that needs `test` are screened and the rest is not. A test counts
+against a source only when its file reads that source.
+
+| Source | What it pins |
+|---|---|
+| `.github/workflows/*.yml`, `*.yaml` | action SHAs, and the version of an inline `pip install x==y` or `npm i\|install\|add x@y` |
+| `Dockerfile`, `*.Dockerfile`, `Containerfile` | each `FROM` image's `name:tag` (a tag with a digit), a dotted tag alone, and its sha256 digest; `ARG` defaults are substituted, and stage aliases and `scratch` pin nothing |
+| `requirements*.txt` | the version of each `==` or `===` pin |
+| `package.json` | the exact versions in `dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies` and `engines`, and `packageManager`'s |
+| `Cargo.toml` | the full versions (`1.2.3`, `=1.2.3`), git `rev`s and version `tag`s in the crate, workspace, target and patch dependency tables |
+| `rust-toolchain.toml` | the channel's version or dated name |
+| `.tool-versions`, `.python-version`, `.nvmrc` | each version they name |
+| `.gitlab-ci.yml`, `.gitlab-ci.yaml` and their local `include:` files | each `image:` and `services:` reference by the `FROM` rules, and the installer versions |
+
+The GitLab CI reader works line by line. It misses a `$` variable in a
+reference or include, an alias, a block-scalar or multi-line flow value, a
+`<<:` merge, a flow value with an apostrophe or escaped quote, and a flow
+`trigger:`. An include with more than three wildcards is reported as
+could-not-screen.
+
 ## What the action reports
 
 For each screened head with candidates the action submits one review with

@@ -1,8 +1,11 @@
-"""Pin-source readers; check_pin_tests.py documents each source."""
+"""Pin-source readers; README.md lists what each source pins."""
+import ast
 import base64
 import json
 import re
 import subprocess
+import tomllib
+import warnings
 
 from pr_diff import read_blobs
 
@@ -11,11 +14,31 @@ _ACTION_PIN = re.compile(r'@([0-9a-f]{40})\b')
 _DOTTED = re.compile(r'\d+\.\d+')
 _ARG_REF = re.compile(r'\$\{(\w+)(?::-([^}]*))?\}|\$(\w+)')
 _DEP_KEYS = ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'engines')
+_CRATE_KEYS = ('dependencies', 'dev-dependencies', 'build-dependencies')
+_CHANNEL = re.compile(r'(\d+\.\d+(?:\.\d+)?(?:-beta\.\d+)?|(?:nightly|beta|stable)-\d{4}-\d\d-\d\d)(?:-.*)?')
 _EXACT = re.compile(r'[v=]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)')
 _PIP_PIN = re.compile(r'''(?<![\w.-])[A-Za-z0-9][\w.-]*(?:\[[^\]]*\])?===?([^\s'"`;,)]+)''')
 _NPM_PIN = re.compile(r'(?<![\w@/.-])@?[\w.-]+(?:/[\w.-]+)?@(\d+\.\d+[\w.+-]*)')
 _YAML_LINE = re.compile(r'''(\s*)(-(?:\s+|$))?(?:(["']?)([\w-]+)\3:(?:\s+|$))?(.*)''')
 _ITEM_KEY = {'image': 'name', 'services': 'name', 'include': 'local'}
+
+_READS = re.compile(r'\b(?:readFileSync|readFile|read_text|read_bytes|open|glob|readdirSync|readdir|listdir|iterdir|'
+                    r'safe_load|load_workflow\w*|read_to_string|read_dir)\s*\(|\bfs::(?:\{[^}]*\b)?read\b|'
+                    r'\binclude_(?:str|bytes)!')
+_RUST_JOIN = r'\.join\("\.github"\)\s*\.join\("workflows"\)'
+_SOURCES = {  # what a test file names when it reads each pin source
+    'workflow': re.compile(r'\.github/workflows|workflows/|' + _RUST_JOIN),
+    'dockerfile': re.compile(r'Dockerfile|Containerfile'),
+    'pin-shape': re.compile(r'\.github/(?:workflows|actions)|workflows/|action\.ya?ml|Dockerfile|Containerfile|(?:docker-)?compose[\w.-]*\.ya?ml|' + _RUST_JOIN),
+    'requirements': re.compile(r'requirements[\w.-]*\.txt'),
+    'package.json': re.compile(r'package\.json'),
+    '.tool-versions': re.compile(r'\.tool-versions'),
+    '.python-version': re.compile(r'\.python-version'),
+    '.nvmrc': re.compile(r'\.nvmrc'),
+    'gitlab-ci': re.compile(r'\.gitlab-ci\.ya?ml'),
+    'Cargo.toml': re.compile(r'Cargo\.toml'),
+    'rust-toolchain.toml': re.compile(r'rust-toolchain\.toml'),
+}
 
 
 class CannotScreen(Exception):
@@ -31,7 +54,7 @@ def source_kind(path):
         return 'dockerfile'
     if re.fullmatch(r'requirements[\w.-]*\.txt', name):
         return 'requirements'
-    if name in ('package.json', '.tool-versions', '.python-version', '.nvmrc'):
+    if name in ('package.json', '.tool-versions', '.python-version', '.nvmrc', 'Cargo.toml', 'rust-toolchain.toml'):
         return name
     if path in ('.gitlab-ci.yml', '.gitlab-ci.yaml'):
         return 'gitlab-ci'
@@ -135,10 +158,41 @@ def dockerfile_pins(text):
     return pins
 
 
+def _table(value):
+    return value if isinstance(value, dict) else {}
+
+
+def cargo_pins(data):
+    """The full versions, git revisions and version tags a parsed Cargo.toml's dependency tables name."""
+    roots = [data, data.get('workspace'), *_table(data.get('target')).values()]
+    sections = [_table(root).get(key) for root in roots for key in _CRATE_KEYS] + [*_table(data.get('patch')).values()]
+    pins = set()
+    for crate in (crate for section in sections for crate in _table(section).values()):
+        crate = crate if isinstance(crate, dict) else {'version': crate}
+        version, rev, tag = (str(crate.get(key, '')) for key in ('version', 'rev', 'tag'))
+        exact = _EXACT.fullmatch(re.sub(r'\s', '', version))
+        if exact:
+            pins.add(exact[1])
+        if re.fullmatch(r'[0-9a-f]{7,40}', rev):
+            pins.add(rev)
+        if _DOTTED.search(tag):
+            pins.add(tag.removeprefix('v'))
+    return pins
+
+
 def manifest_pins(kind, text):
     """The pinned literals in one pin source's text; CannotScreen when it does not parse."""
     if kind == 'dockerfile':
         return dockerfile_pins(text)
+    if kind in ('Cargo.toml', 'rust-toolchain.toml'):
+        try:
+            data = tomllib.loads(text)
+        except ValueError as exc:
+            raise CannotScreen(f'not valid TOML ({exc})') from exc
+        if kind == 'Cargo.toml':
+            return cargo_pins(data)
+        channel = _CHANNEL.fullmatch(str(_table(data.get('toolchain')).get('channel', '')))
+        return {channel[1]} if channel else set()
     lines = [re.sub(r'(^|\s)#.*', '', line) for line in re.sub(r'\\\r?\n', ' ', text).splitlines()]
     pins = set()
     if kind == 'requirements':
@@ -221,3 +275,90 @@ def head_sources(gh, repo, sha, cannot_screen):
             included += new
             queue += [(p, 'gitlab-ci') for p in new]
     return pins, held, included
+
+
+def _parse(text):
+    """ast.parse of a scanned repo's code, without its SyntaxWarnings ("\\$" in a
+    non-raw string) burying the verdict on stderr."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', SyntaxWarning)
+        return ast.parse(text)
+
+
+def _path_parts(node, bindings=None):
+    if bindings is not None and isinstance(node, ast.Name):
+        return bindings.get(node.id, [])
+    if (bindings is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == 'Path' and len(node.args) == 1):
+        return _path_parts(node.args[0], bindings)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _path_parts(node.left, bindings) + _path_parts(node.right, bindings)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    return []
+
+
+def _callee(call):
+    return call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) else None
+
+
+def _file_name(node):
+    """The last component of a path expression: a literal, a `/` join, os.path.join(...) or Path(...)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value.replace('\\', '/').rsplit('/', 1)[-1]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _file_name(node.right)
+    if isinstance(node, ast.Call) and node.args and (_callee(node) == 'join' or _callee(node) in ('Path', 'str')
+                                                     and len(node.args) == 1):
+        return _file_name(node.args[-1])
+    return None
+
+
+def _loads_screen(tree):
+    """Whether a module's code (not its comments or strings) loads this screen itself."""
+    return any(isinstance(p, ast.Import) and any(a.name == 'check_pin_tests' for a in p.names)
+               or isinstance(p, ast.ImportFrom) and not p.level and p.module == 'check_pin_tests'
+               or isinstance(p, ast.Call) and _callee(p) == 'spec_from_file_location' and len(p.args) >= 2
+               and isinstance(p.args[0], ast.Constant) and p.args[0].value == 'check_pin_tests'
+               and _file_name(p.args[1]) == 'check_pin_tests.py'
+               for p in ast.walk(tree))
+
+
+_PATH_CALLS = ('open', 'Path', 'join', 'glob', 'iglob', 'rglob', 'listdir', 'readFileSync', 'readFile',
+               'readdirSync', 'readdir')
+
+
+def _names_source_in_code(tree, kind):
+    """Whether code outside string literals names the pin source in a `/` join or a path/reader call."""
+    for p in ast.walk(tree):
+        if isinstance(p, ast.BinOp) and isinstance(p.op, ast.Div):
+            path = '/'.join(_path_parts(p))
+        elif isinstance(p, ast.Call) and _callee(p) in _PATH_CALLS:
+            path = '/'.join(a.value for a in p.args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+        else:
+            continue
+        if _SOURCES[kind].search(path):
+            return True
+    return False
+
+
+def couples(text, kind, included=()):
+    """Whether a test file's text reads the pin source `kind`: the one coupling predicate."""
+    if not _READS.search(text):
+        return False
+    tree = None
+    named = _SOURCES[kind].search(text) or any(re.search(rf'(?<![\w.-]){re.escape(p)}(?![\w.-])', text) for p in included)
+    if 'check_pin_tests' in text or not named and kind in ('workflow', 'pin-shape'):
+        try:
+            tree = _parse(text)
+        except SyntaxError:
+            pass
+    # The screen's own suite: its fixture text is input to the screen, not a reading of the repository.
+    if tree is not None and _loads_screen(tree) and not _names_source_in_code(tree, kind):
+        return False
+    if named:
+        return True
+    if tree is None or kind not in ('workflow', 'pin-shape'):
+        return False
+    return any(isinstance(p, ast.BinOp) and '/'.join(_path_parts(p)) == '.github/workflows'
+               for p in ast.walk(tree))
