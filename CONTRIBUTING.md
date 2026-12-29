@@ -89,6 +89,10 @@ The shellcheck job in `tests.yml` already runs the secret scan on pull
 requests and pushes to main. The separate `secrets.yml` runs on a
 schedule to cover skipped commits without duplicating the merge check.
 
+The freshness check runs in that `shellcheck` job rather than in a `lint.yml`:
+this repository has no `lint.yml`, and `shellcheck` is already a required status
+check, so a stale head is refused there without changing the ruleset.
+
 The audit covers the requirements files at the root and under
 `.github/workflows/`, including `requirements-pip-audit.txt`. It retries
 the whole install so a transient failure outside pip's own retry list,
