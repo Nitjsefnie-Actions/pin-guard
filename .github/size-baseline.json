@@ -1,10 +1,10 @@
 {
   "trees": {
-    "tests/": 3949
+    "tests/": 3946
   },
   "schema_version": 1,
   "baseline": {
     "check_pin_tests.py": 1155,
-    "tests/test_check_pin_tests.py": 2156
+    "tests/test_check_pin_tests.py": 2153
   }
 }
