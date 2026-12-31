@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: Nitjsefnie-Actions/pin-guard@b3493ad33e41ca6689b2adcf0b98ab0027b60325 # v1.2.1
+      - uses: Nitjsefnie-Actions/pin-guard@739dcf12584f9d970450f1e393285be68304a0a0 # v1.2.2
         with:
           fail-on-candidates: 'false'
           github-token: ${{ github.token }}
