@@ -112,7 +112,9 @@ A completed screen writes one sticky status comment per pull request, never
 duplicated: an earlier status comment is edited in place on every later head,
 and with no earlier one a clean head posts nothing — a head with candidates,
 or one that could not be screened, always gets one. It names the screened
-head SHA, the candidate count and each candidate as `path:line`.
+head SHA, the candidate count and each candidate as `path:line`. When GitHub
+refuses the comment, as it does for a read-only token, the job fails and its
+log gives GitHub's reason and the screen's own.
 
 ## Not a gate by default
 

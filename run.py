@@ -7,7 +7,8 @@ screen at the PR head through `screen_run`, and delivers the outcome:
 
   - The sticky status comment is always upserted; it names the screened
     head, the candidate count and each candidate as `path:line`, and it
-    states why the job failed whenever it does.
+    states why the job failed whenever it does. The job log does when
+    GitHub refuses it.
   - Candidates whose anchor line is on the PR diff become review line
     comments, the rest are listed in the review body; the review carries
     only candidates not already commented by the action at this head.
@@ -68,6 +69,12 @@ def deliver(repo, pr, head_sha, candidates, bot_login):
     submit_review(gh, repo, pr, head_sha, body, inline, bot_login)
 
 
+def reason(error):
+    """The error and its command's stderr."""
+    stderr = getattr(error, 'stderr', None)
+    return f'{error}: {stderr.strip()}' if stderr else str(error)
+
+
 def main():
     repo = os.environ.get('PIN_GUARD_REPO', '')
     number = os.environ.get('PIN_GUARD_PR_NUMBER', '')
@@ -94,11 +101,7 @@ def main():
         try:
             login = json.loads(gh('api', 'user'))['login']
         except Exception as probe:
-            reason = str(probe)
-            stderr = getattr(probe, 'stderr', None)
-            if stderr:
-                reason += f': {stderr.strip()}'
-            print(f'pin-guard: the token could not be identified ({reason}); no screen ran '
+            print(f'pin-guard: the token could not be identified ({reason(probe)}); no screen ran '
                   'and no comment was read or posted.', file=sys.stderr)
             return 1
 
@@ -110,7 +113,7 @@ def main():
     try:
         current = json.loads(gh('api', f'repos/{repo}/pulls/{pr}'))['head']['sha']
     except Exception as probe:
-        outcome = ScreenOutcome('could-not-screen', (), f'the pull request head could not be read: {probe}')
+        outcome = ScreenOutcome('could-not-screen', (), f'the pull request head could not be read: {reason(probe)}')
     else:
         if current != head_sha:
             outcome = ScreenOutcome(
@@ -123,7 +126,7 @@ def main():
                 rescreened = json.loads(gh('api', f'repos/{repo}/pulls/{pr}'))['head']['sha']
             except Exception as probe:
                 outcome = ScreenOutcome('could-not-screen', (),
-                                        f'the pull request head could not be read after the screen: {probe}')
+                                        f'the pull request head could not be read after the screen: {reason(probe)}')
             else:
                 if rescreened != current:
                     outcome = ScreenOutcome(
@@ -140,11 +143,7 @@ def main():
             try:
                 deliver(repo, pr, head_sha, candidates, login)
             except Exception as delivery:  # stated in the status comment, never silent
-                reason = str(delivery)
-                stderr = getattr(delivery, 'stderr', None)
-                if stderr:
-                    reason += f': {stderr.strip()}'
-                error = f'the review could not be posted: {reason}'
+                error = f'the review could not be posted: {reason(delivery)}'
         if outcome.status == 'could-not-screen':
             screen_failure = (f'{len(outcome.unscreened)} file(s) could not be screened: '
                               + ', '.join(f'{name}: {why}' for name, why in outcome.unscreened)
@@ -154,9 +153,14 @@ def main():
         # Fail closed: an unknown status must never read as a clean screen.
         error = f'the screen reported an unknown status {outcome.status!r}'
 
-    _, _, truncated = upsert_status(gh, repo, pr, head_sha, candidates, bot_login=login,
-                                    clean=outcome.status == 'clean', error=error or None,
-                                    outcome=outcome.status)
+    try:
+        _, _, truncated = upsert_status(gh, repo, pr, head_sha, candidates, bot_login=login,
+                                        clean=outcome.status == 'clean', error=error or None,
+                                        outcome=outcome.status)
+    except Exception as refusal:
+        stated = f'the status comment could not be delivered: {reason(refusal)}' + (f'; {error}' if error else '')
+        print('pin-guard:', ' '.join(stated.split()), file=sys.stderr)
+        return 1
     if error or outcome.status == 'could-not-screen' or truncated:
         return 1
     if candidates and fail_on:
