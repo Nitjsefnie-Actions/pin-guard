@@ -244,30 +244,19 @@ class Action(unittest.TestCase):
         self.action(gh, screen)
         self.assertEqual(screen.calls, [(REPO, PR, TOKEN)])
 
-    def test_candidates_with_fail_on_post_the_status_and_the_review_and_exit_1(self):
-        gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call([diff_file('tests/on.py', *MIXED_PATCH)]),
-                pr_comments_call(), pr_reviews_call(),
-                review_post(payload(EXPECTED_REVIEW), REVIEW_URL),
-                status_find_call(),
-                status_post(status_body_check(f'Pin-test screen of head {SHA}: 2 candidate line(s).',
-                                              '- ' + status_comment.inert('tests/on.py:2'), '- ' + status_comment.inert('tests/off.py:3'))))
-        code, _ = self.action(gh, Screen(screen_run.ScreenOutcome('candidates', CANDIDATES, '')),
-                              env={'PIN_GUARD_FAIL_ON_CANDIDATES': 'true'})
-        self.assertEqual(code, 1)
-        self.assertEqual([args for args, _ in gh.calls if '--method' in args],
-                         [review_post(payload(EXPECTED_REVIEW), REVIEW_URL)[0],
-                          status_post(status_body_check())[0]])
-
-    def test_candidates_by_default_post_the_status_and_the_review_and_exit_0(self):
-        gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call([diff_file('tests/on.py', *MIXED_PATCH)]),
-                pr_comments_call(), pr_reviews_call(),
-                review_post(payload(EXPECTED_REVIEW), REVIEW_URL),
-                status_find_call(), status_post(status_body_check('- ' + status_comment.inert('tests/on.py:2'), '- ' + status_comment.inert('tests/off.py:3'))))
-        code, _ = self.action(gh, Screen(screen_run.ScreenOutcome('candidates', CANDIDATES, '')))
-        self.assertEqual(code, 0)
-        self.assertEqual([args for args, _ in gh.calls if '--method' in args],
-                         [review_post(payload(EXPECTED_REVIEW), REVIEW_URL)[0],
-                          status_post(status_body_check())[0]])
+    def test_candidates_post_the_status_and_the_review_and_fail_only_with_fail_on(self):
+        for env, expected in (({'PIN_GUARD_FAIL_ON_CANDIDATES': 'true'}, 1), ({}, 0)):
+            gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call([diff_file('tests/on.py', *MIXED_PATCH)]),
+                    pr_comments_call(), pr_reviews_call(),
+                    review_post(payload(EXPECTED_REVIEW), REVIEW_URL),
+                    status_find_call(),
+                    status_post(status_body_check(f'Pin-test screen of head {SHA}: 2 candidate line(s).',
+                                                  '- ' + status_comment.inert('tests/on.py:2'), '- ' + status_comment.inert('tests/off.py:3'))))
+            code, _ = self.action(gh, Screen(screen_run.ScreenOutcome('candidates', CANDIDATES, '')), env=env)
+            self.assertEqual(code, expected)
+            self.assertEqual([args for args, _ in gh.calls if '--method' in args],
+                             [review_post(payload(EXPECTED_REVIEW), REVIEW_URL)[0],
+                              status_post(status_body_check())[0]])
 
     def test_a_could_not_screen_outcome_states_its_reason_and_exits_1(self):
         detail = 'the screen exceeded its 240s budget and was killed'
@@ -363,29 +352,16 @@ class Action(unittest.TestCase):
                          [status_post(status_body_check())[0]])
 
     def test_hostile_paths_render_inert_in_the_review_body(self):
-        # A filename holding an @mention and backticks lands in the review
-        # body inside a code span its own backtick run cannot close.
-        hostile = ('tests/@user`x`.py', 1, 'x == "1"')
-        body = f'{review_submit.MARKER}\n- {status_comment.inert("tests/@user`x`.py:1")}'
-        gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call(), pr_comments_call(), pr_reviews_call(),
-                review_post(payload({'event': 'COMMENT', 'commit_id': SHA, 'body': body,
-                                     'comments': []}), REVIEW_URL),
-                status_find_call(), status_post(status_body_check('1 candidate line(s)')))
-        code, _ = self.action(gh, Screen(screen_run.ScreenOutcome('candidates', (hostile,), '')))
-        self.assertEqual(code, 0)
-
-    def test_a_backtick_led_path_stays_inert_in_the_review_body(self):
-        # A path starting with a backtick would merge with the span's opening
-        # fence into a run nothing closes; inert pads one space each side so
-        # CommonMark strips them and the row renders as <code>, no mention.
-        hostile = ('` @octocat x/tests/test_a.py', 1, 'x == "1"')
-        body = f'{review_submit.MARKER}\n- {status_comment.inert("` @octocat x/tests/test_a.py:1")}'
-        gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call(), pr_comments_call(), pr_reviews_call(),
-                review_post(payload({'event': 'COMMENT', 'commit_id': SHA, 'body': body,
-                                     'comments': []}), REVIEW_URL),
-                status_find_call(), status_post(status_body_check('1 candidate line(s)')))
-        code, _ = self.action(gh, Screen(screen_run.ScreenOutcome('candidates', (hostile,), '')))
-        self.assertEqual(code, 0)
+        # An @mention stays in a code span the path's own backticks cannot close;
+        # a leading backtick would merge with the opening fence without inert's padding.
+        for path in ('tests/@user`x`.py', '` @octocat x/tests/test_a.py'):
+            body = f'{review_submit.MARKER}\n- {status_comment.inert(f"{path}:1")}'
+            gh = Gh(user_call(), pr_head_call(), pr_head_call(), files_call(), pr_comments_call(), pr_reviews_call(),
+                    review_post(payload({'event': 'COMMENT', 'commit_id': SHA, 'body': body,
+                                         'comments': []}), REVIEW_URL),
+                    status_find_call(), status_post(status_body_check('1 candidate line(s)')))
+            code, _ = self.action(gh, Screen(screen_run.ScreenOutcome('candidates', ((path, 1, 'x == "1"'),), '')))
+            self.assertEqual(code, 0)
 
     def test_a_prior_status_comment_is_edited_in_place_not_posted_again(self):
         earlier_body = status_comment.status_body('b' * 40, [('tests/old.py', 1, 'old == "1"')])[0]
@@ -422,6 +398,21 @@ class Action(unittest.TestCase):
         self.assertEqual([args for args, _ in gh.calls if '--method' in args],
                          [review_post(payload(EXPECTED_REVIEW), error)[0],
                           status_post(status_body_check())[0]])
+
+    def test_a_refused_status_comment_states_both_reasons_on_one_log_line(self):
+        refused = subprocess.CalledProcessError(
+            1, ['gh'], stderr='gh: Resource not accessible by integration (HTTP 403)\n')
+        for screen, detail in ((Screen(screen_run.ScreenOutcome('could-not-screen', (), 'the diff\n::error::x')),
+                                'the diff ::error::x'),
+                               (Refuse(), 'the pull request head could not be read')):
+            head = pr_head_call()
+            heads = [head, head] if isinstance(screen, Screen) else [(head[0], None, refused)]
+            gh = Gh(user_call(), *heads, status_find_call(),
+                    (status_post(None)[0], status_body_check(), refused))
+            code, err = self.action(gh, screen)
+            self.assertEqual(code, 1)
+            self.assertRegex(err, r'\Apin-guard: the status comment could not be delivered: .*HTTP 403.*\n\Z')
+            self.assertIn(detail, err)
 
     def test_the_posted_review_is_recognized_as_the_action_s_own_at_the_next_screening(self):
         # The spanning control: what the first delivery puts on the wire is
