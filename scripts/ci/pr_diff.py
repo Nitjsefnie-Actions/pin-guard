@@ -16,13 +16,14 @@ REMOTE = 'https://github.com/{}.git'
 _HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 _STATUS = re.compile(r'\bHTTP (\d{3})\b|returned error: (\d{3})')
 PAUSES = (1, 2, 4)
+ALLOW = '--allow-escape-sequences'
 _ESCAPES = dict(zip(b'abtnvfr"\\', b'\a\b\t\n\v\f\r"\\'))
 
 
 def read_diff(gh, repo, pr) -> tuple[str, str, dict]:
     head = json.loads(gh('pr', 'view', str(pr), '-R', repo, '--json', 'headRefOid'))['headRefOid']
     try:
-        return head, gh('pr', 'diff', str(pr), '-R', repo), {}
+        return head, gh_raw(gh, 'pr', 'diff', str(pr), '-R', repo), {}
     except subprocess.CalledProcessError as exc:
         if 'HTTP 406' not in (exc.stderr or ''):
             raise
@@ -35,6 +36,15 @@ def read_diff(gh, repo, pr) -> tuple[str, str, dict]:
         blobs = {path: meta.split()[3] for meta, path in zip(raw[::2], raw[1::2])
                  if meta.split()[1] in ('100644', '100755')}
         return head, diff_text, {path: git('cat-file', 'blob', sha) for path, sha in blobs.items()}
+
+
+def gh_raw(gh, *args) -> str:
+    try:
+        return gh(*args)
+    except subprocess.CalledProcessError as exc:
+        if ALLOW not in (exc.stderr or ''):
+            raise
+    return gh(*args, ALLOW)  # gh before 2.97 lacks the flag
 
 
 def read_blobs(gh, repo, shas) -> dict:
@@ -80,7 +90,7 @@ def retried(call, landed=lambda: None):
             return call()
         except subprocess.CalledProcessError as exc:
             codes = [int(gh or git) for gh, git in _STATUS.findall(exc.stderr or '')]
-            if codes and not any(code == 429 or code >= 500 for code in codes):
+            if ALLOW in (exc.stderr or '') or codes and not any(code == 429 or code >= 500 for code in codes):
                 raise
         time.sleep(pause)
         found = landed()

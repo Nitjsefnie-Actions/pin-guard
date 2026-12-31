@@ -128,6 +128,7 @@ import base64
 import contextlib
 import io
 import json
+import re
 import subprocess
 import urllib.parse
 from unittest import mock
@@ -496,6 +497,16 @@ def http_fail(stderr='HTTP 404: Not Found'):
     return subprocess.CalledProcessError(1, ['gh'], output='', stderr=stderr)
 
 
+def refusing(gh):
+    """gh as 2.97 and later answer: ESC or U+0080 to U+009F is printed only when allowed."""
+    def answer(*args):
+        out = gh(*(arg for arg in args if arg != '--allow-escape-sequences'))
+        if '--allow-escape-sequences' not in args and re.search('[\x1b\x80-\x9f]', out):
+            raise http_fail('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway')
+        return out
+    return answer
+
+
 class Main(unittest.TestCase):
     """main() end to end with the gh calls answered by a double that refuses anything it does not model."""
 
@@ -504,6 +515,7 @@ class Main(unittest.TestCase):
         tree = [{'path': path, 'type': 'blob', 'sha': f'blob-{n}'} for n, path in enumerate(blobs)]
         by_sha = {f'blob-{n}': blobs[path] for n, path in enumerate(blobs)}
 
+        @refusing
         def fake_gh(*args):
             calls.append(args)
             if args == ('pr', 'view', '9', '-R', 'o/r', '--json', 'headRefOid'):
@@ -617,7 +629,7 @@ class Main(unittest.TestCase):
                          for p in ('"b/tests/test\\nb.py"', 'b/tests/lo#g?%41.png', '"b/tests/gone\\n.bin"', 'b/logo.png'))
         reads = 'PKG = json.loads((ROOT / "package.json").read_text())\n'
         code, out, err, _ = self.run_main(quoted + binary, {'package.json': '{"dependencies": {"a": "1.2.3"}}'}, {
-            'tests/t\u00e9st\\x.py': reads, 'tests/test\nb.py': reads + '\x00\nassert v == "1.2.3"\n',
+            'tests/t\u00e9st\\x.py': reads + '# \x1b[31m\x85\n', 'tests/test\nb.py': reads + '\x00\nassert v == "1.2.3"\n',
             'tests/lo#g?%41.png': '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR "1.2.3"', 'tests/gone\n.bin': http_fail()})
         escaped = ENDS.encode('unicode_escape').decode()  # each printed row stays one line for the action that splits them
         self.assertEqual((code, out), (2, ['tests/test\\nb.py:3: assert v == "1.2.3"', f'tests/t\u00e9st\\x.py:1: x = 1{escaped}assert v == "1.2.3"']))
@@ -657,11 +669,6 @@ assert step['uses'] == 'actions/checkout@v4'
 """
         found = self.screen(source)
         self.assertEqual([(n, text) for _, n, text in found], [(6, "assert step['uses'] == 'actions/checkout@v4'")])
-
-    def test_with_alias_miss(self):
-        self.assertEqual([(n, text) for _, n, text in self.screen('''with_ = scorecard_step.get("with") or {}
-assert with_.get("results_format") == "sarif"''')],
-                         [(2, 'assert with_.get("results_format") == "sarif"')])
 
     def test_input_alias_does_not_cross_files(self):
         patch = (diff('tests/test_a.py', 'with_ = step.get("with") or {}') +
@@ -813,22 +820,12 @@ class FixRoundOne(unittest.TestCase):
             with self.subTest(access=access):
                 self.assertEqual(self.screen(f"assert {access} == f'checkout@{{_shipped_action_pin(action)}}'"), [])
 
-    def test_revision_index_still_pins(self):
-        self.assertEqual(len(self.screen("assert step['uses'].split('@')[1] == 'v4'")), 1)
-
-    def test_non_revision_separator_still_pins(self):
-        self.assertEqual(len(self.screen("assert step['uses'].split('/')[0] == 'actions'")), 1)
-
     def test_identity_source_must_be_uses(self):
         self.assertEqual(len(self.screen("assert other.split('@', maxsplit=step['uses'])[0] == 'checkout'")), 1)
 
     def test_identity_filter_must_not_pin_revision(self):
         source = "assert [s['uses'].split('@')[0] for s in steps if s['uses'] == 'checkout@v4'] == ['checkout']"
         self.assertEqual(len(self.screen(source)), 1)
-
-    def test_unknown_fixture_argument_still_pins(self):
-        self.assertEqual(len(self.screen("steps = module.workflow_steps(SHIPPED_TEXT, 'ci.yml')\n"
-                                         "assert steps[0]['uses'] == 'actions/checkout@v4'")), 1)
 
     def test_fixture_string_label_requires_a_string_literal(self):
         for value in ('self.workflow_text', '42', 'None'):

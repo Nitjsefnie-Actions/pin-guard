@@ -127,7 +127,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scr
 
 from pin_sources import (  # pylint: disable=unused-import
     _ACTION_PIN, _SOURCES, _parse, _path_parts, CannotScreen, couples, dockerfile_pins, gitlab_ci, head_sources, manifest_pins, source_kind)
-from pr_diff import diff_rows, output, read_diff
+from pr_diff import diff_rows, gh_raw, output, read_diff
 from py_tails import first_tree
 from rust_text import blank_strings, cfg_test_lines, is_rust, quoted
 
@@ -1102,8 +1102,8 @@ def _screen(args):
     def read(path):
         if path not in cache:
             try:
-                cache[path] = _gh('api', f'repos/{args.repo}/contents/{quote(path)}?ref={head}', '-H',
-                                  'Accept: application/vnd.github.raw')
+                cache[path] = gh_raw(_gh, 'api', f'repos/{args.repo}/contents/{quote(path)}?ref={head}', '-H',
+                                     'Accept: application/vnd.github.raw')
             except subprocess.CalledProcessError as exc:
                 cache[path] = None
                 _cannot_screen(unscreened, path, (exc.stderr or str(exc)).strip())
