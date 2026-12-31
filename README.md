@@ -176,6 +176,10 @@ configured `github-token` posts as — the action recognizes its own comments
 only among comments authored by that login carrying the marker on a line of
 its own — and whose `head_sha` equals the head being merged.
 
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
 ## License
 
 Licensed under [MITNC-1.1](LICENSE) (MIT + No Capture). It gives the MIT permissions to everyone except the AI labs its section 2 excludes, and is source-available, not OSI open source. Versions published under MIT stay under [MIT](LICENSES/MIT.txt).
