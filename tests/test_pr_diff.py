@@ -116,7 +116,7 @@ class DiffRows(unittest.TestCase):
 class Output(unittest.TestCase):
     def test_a_transient_failure_is_retried_but_never_a_post_nor_a_decisive_status(self):
         for argv, stderr, runs in ((['gh'], 'gh: HTTP 502', 4), (['git'], 'Could not resolve host: github.com', 4), (['git'], 'RPC failed; HTTP 429', 4),
-                                   (['gh', '--method', 'POST'], 'gh: HTTP 502', 1), (['gh'], 'gh: Not Found (HTTP 404)', 1), (['git'], 'returned error: 403', 1)):
+                                   (['gh', '--method', 'POST'], 'gh: HTTP 502', 1), (['gh'], 'gh: Not Found (HTTP 404)', 1), (['gh'], f'pass {mod.ALLOW} to output it anyway', 1), (['git'], 'returned error: 403', 1)):
             with self.subTest(argv=argv, stderr=stderr), mock.patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', stderr.encode())) as run:
                 self.assertRaises(subprocess.CalledProcessError, mod.output, argv)
                 self.assertEqual(run.call_count, runs)
